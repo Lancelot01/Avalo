@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>阿瓦隆 AI v5.2.5 Speech Engine</title>
+<title>阿瓦隆 AI v8.8 Personality Backstab AI</title>
 <style>
 :root{
   --gold:#f6d077;--wood:#3e2110;--dark:#080403;--panel:#120805e8;
@@ -654,6 +654,58 @@ select{background:#1a0d06;color:#fff;border:1px solid var(--line);border-radius:
 /* v5.2.2 layout clearance：忠誠卡上移，私人提示欄下移，避免重疊 */
 .lancelotPanel{top:2px!important;}
 .privateViewLegend{top:390px!important;}
+
+/* v6.9 低耗能託管模式：託管/訓練時關閉高耗能 glow、filter、動畫與浮層 */
+body.autopilotFast *, body.trainingFast *{
+  animation: none !important;
+  transition: none !important;
+}
+body.autopilotFast .player::before,
+body.autopilotFast .player::after,
+body.trainingFast .player::before,
+body.trainingFast .player::after{
+  box-shadow: none !important;
+  filter: none !important;
+}
+body.autopilotFast .player .cardBack,
+body.autopilotFast .player .roleCard,
+body.trainingFast .player .cardBack,
+body.trainingFast .player .roleCard{
+  box-shadow: 0 0 6px rgba(0,0,0,.75) !important;
+  filter: none !important;
+  will-change: auto !important;
+}
+body.autopilotFast .player.visionRed::before{border:3px solid #ff5050!important;box-shadow:none!important;opacity:.9!important}
+body.autopilotFast .player.visionYellow::before{border:3px solid #ffe45c!important;box-shadow:none!important;opacity:.9!important}
+body.autopilotFast .player.visionBrown::before{border:3px solid #9b6b38!important;box-shadow:none!important;opacity:.9!important}
+body.autopilotFast .player.team::after,
+body.autopilotFast .player.selectedMission::after{
+  border:4px solid #fff3a6!important;
+  box-shadow:none!important;
+  opacity:.95!important;
+}
+body.autopilotFast .speech,
+body.autopilotFast .thumbMark,
+body.autopilotFast .overlay,
+body.autopilotFast .verifyOverlay,
+body.autopilotFast .swordOverlay,
+body.autopilotFast .assassinOverlay,
+body.autopilotFast .ladyResultOverlay,
+body.autopilotFast .contextOverlay,
+body.autopilotFast .voteRevealOverlay,
+body.trainingFast .speech,
+body.trainingFast .thumbMark,
+body.trainingFast .overlay,
+body.trainingFast .verifyOverlay,
+body.trainingFast .swordOverlay,
+body.trainingFast .assassinOverlay,
+body.trainingFast .ladyResultOverlay,
+body.trainingFast .contextOverlay,
+body.trainingFast .voteRevealOverlay{
+  display:none!important;
+}
+.player, .cardBack, .roleCard{will-change: transform, opacity;}
+
 </style>
 <script>
 const VOTE_ENGINE_V52={
@@ -884,7 +936,12 @@ function makePersonality(){
    revenge:jitter(base.revenge),
    emotion:jitter(base.emotion),
    talkative:jitter(base.talkative),
-   confidence:jitter(base.confidence)
+   confidence:jitter(base.confidence),
+   // v8.8：紅方個性化倒鉤，不是指定某一人，而是每個紅方獨立判斷。
+   backstab:jitter((base.bluff*0.55 + (1-base.honesty)*0.35 + base.suspicion*0.10), .18),
+   exposeAvoid:jitter((base.suspicion*0.45 + (1-base.courage)*0.25 + base.bluff*0.30), .16),
+   panic:jitter((base.emotion*0.55 + (1-base.confidence)*0.35 + base.revenge*0.10), .18),
+   allyDistrust:jitter((base.suspicion*0.50 + base.bluff*0.25 + (1-base.honesty)*0.25), .16)
  };
 }
 function makeInitialModel(n){
@@ -1033,13 +1090,15 @@ function seedPrivateNightModels(){
  });
 }
 function clearAIMemories(){
+ // v7.0：只清「本局、每位AI自己的短期記憶」。
+ // 禁止觸碰跨局 AI_DATABASE / 訓練勝率庫 / 精華庫 / localStorage。
+ const n=S.n;
  S.players.forEach(p=>{
    if(!p.human && p.memory){
-     p.memory.db=[];
-     p.memory.suspicion=Array(S.n).fill(0);
-     p.memory.publicClaims=[]; p.memory.failedTeams=[]; p.memory.successTeams=[];
-     p.memory.privateMarks=Array(S.n).fill(null);
-     p.memory.playerModel=makeInitialModel(S.n);
+     const per=p.memory.personality;
+     const fresh=makeAIMemory(p.id,n);
+     fresh.personality=per;
+     p.memory=fresh;
    }
  });
 }
@@ -1089,12 +1148,22 @@ function assignArt(roleList){
    return {...ro,art};
  });
 }
-function lock(w,i,b){$(w).classList.toggle("disabled",b);$(i).disabled=b;if(b)$(i).checked=false}
-function updateLocks(){let n=+$("playerCount").value;lock("wMordred","optMordred",n<7);lock("wOberon","optOberon",n<7);lock("wLady","optLady",n<7);lock("wSword","optSword",n<6);lock("wLanc","optLanc",n<7);summary()}
+function lock(w,i,b){
+ const wrap=$(w), inp=$(i);
+ if(wrap && wrap.classList) wrap.classList.toggle("disabled",b);
+ if(inp){ inp.disabled=b; if(b) inp.checked=false; }
+}
+function updateLocks(){
+ const pc=$("playerCount");
+ if(!pc) return;
+ let n=+pc.value;
+ lock("wMordred","optMordred",n<7);lock("wOberon","optOberon",n<7);lock("wLady","optLady",n<7);lock("wSword","optSword",n<6);lock("wLanc","optLanc",n<7);
+ if(typeof summary==='function') summary();
+}
 function summary(){
  let n=+$("playerCount").value,o=opts(),r=buildRoles(n,o),mods=[];
  if(o.perc)mods.push("派西維爾＋莫甘娜");if(o.mordred)mods.push("莫德雷德");if(o.oberon)mods.push("奧伯倫");if(o.lady)mods.push("湖中女神");if(o.sword)mods.push("王者之劍");if(o.lanc)mods.push("蘭斯洛特變體2");
- $("summary").innerHTML=`<b>${n}人局</b><br>好人 ${n-evilNum(n)}｜壞人 ${evilNum(n)}<br>任務人數：${teamSize[n].join(" / ")}<br>${n>=7?"<b style='color:#ffd782'>第4任務：需要2張失敗才算失敗</b>":"第4任務：1張失敗即失敗"}<br>模組：${mods.join("、")||"基本版"}<div class=rolePreview><div class="roleSide roleGood"><b>好人</b><br>${r.good.map(x=>`<span class=chip>${x}</span>`).join("")}</div><div class="roleSide roleEvil"><b>壞人</b><br>${r.evil.map(x=>`<span class=chip>${x}</span>`).join("")}</div></div><div class=warn>忠臣由5張獨立藍方雜魚卡抽；爪牙由3張獨立紅方雜魚卡抽。</div>`;
+ $("summary").innerHTML=`<b>${n}人局</b><br>好人 ${n-evilNum(n)}｜壞人 ${evilNum(n)}<br>任務人數：${teamSize[n].join(" / ")}<br>${n>=7?"<b style='color:#ffd782'>第4任務：需要2張失敗才算失敗</b>":"第4任務：1張失敗即失敗"}<br>模組：${mods.join("、")||"基本版"}<div class=rolePreview><div class="roleSide roleGood"><b>好人</b><br>${r.good.map(x=>`<span class=chip>${x}</span>`).join("")}</div><div class="roleSide roleEvil"><b>壞人</b><br>${r.evil.map(x=>`<span class=chip>${x}</span>`).join("")}</div></div><div class=warn>忠臣由5張獨立藍方路人卡抽；爪牙由3張獨立紅方路人卡抽。</div>`;
 }
 function start(){
  S.n=+$("playerCount").value;S.opt=opts();S.speed=+$("menuSpeed").value;S.diff=$("difficulty").value;S.leader=0;S.mission=1;S.blue=0;S.red=0;S.reject=0;S.team=[];S.selected=[];S.show=false;S.gameOver=false;S.pendingVotes=[];S.missionCards=[];S.humanMissionChoice=null;S.lastSwordEvent=null;S.pendingSwordTarget=null;S.results=[];S.missionHistory=[];S.privateNotices=[];S.playerMarks={};S.playerVision={};S.publicClaims=[];S.claimHeat={};S.phase='';S.lancelotSwapState=false;S.lancelotApplied={};S.lastLancelotFlipMission=0;
@@ -2096,14 +2165,21 @@ function missionCard(p){
  const legal=legalMissionChoices(p);
  if(legal.length===1) return legal[0];
 
- // 一般紅方可自由選成功/失敗。AI依個性、比分與隊伍資訊決定是否洗白。
- const risk=p.memory?((p.memory.personality.courage-.5)*24):0;
- const redAlready=S.red, blueAlready=S.blue;
- let hideChance = blueAlready>=2 ? 0.05 : (redAlready>=2 ? 0.45 : 0.22);
- hideChance += risk<0 ? 0.08 : -0.04;
- hideChance=Math.max(0.02,Math.min(0.65,hideChance));
- const card=Math.random()<hideChance ? "success" : "fail";
- if(p.memory) aiRemember(p,{type:"missionChoice",public:false,choice:"hiddenToOthers"});
+ // v8.8：紅方任務牌也改成個性化倒鉤。前期可能裝到底；局勢急時會裝不下去。
+ const per=p.memory?.personality||{};
+ const redsOnTeam=(S.team||[]).filter(id=>S.players[id].side==='evil');
+ const manyReds=redsOnTeam.length>=2;
+ const early=S.mission<=2;
+ const urgent=(S.red>=2 || S.blue>=2 || S.mission>=4);
+ let hookChance=(per.backstab??.35)*.50 + (per.exposeAvoid??.45)*.25 + (per.bluff??.4)*.20;
+ hookChance += early ? .22 : 0;
+ hookChance += manyReds ? .14 : 0;
+ hookChance -= urgent ? (.28+(per.panic??.45)*.32) : 0;
+ if(p.role==='奧伯倫') hookChance += .14; // 奧伯倫沒隊友視角，更容易誤以為自己該演。
+ hookChance=Math.max(.03,Math.min(.88,hookChance));
+ const panicFail=urgent && Math.random()<(.30+(per.panic??.45)*.45);
+ const card=(!panicFail && Math.random()<hookChance) ? 'success' : 'fail';
+ if(p.memory) aiRemember(p,{type:'missionChoice88',public:false,choice:'hiddenToOthers',hook:card==='success',urgent});
  return card;
 }
 
@@ -2375,7 +2451,7 @@ function assassinate(id){
 }
 function endGame(title,reason){
  S.gameOver=true;S.show=true;clearAIMemories();
- setCenter(title,`${reason}<br><b>所有身份公開。</b><br>AI短期記憶庫已清空。<div class="endButtons"><button onclick="start()">重新開始</button><button onclick="$('game').classList.add('hidden');$('menu').classList.remove('hidden')">回主選單</button></div>`,"");
+ setCenter(title,`${reason}<br><b>所有身份公開。</b><br>AI短期記憶庫已清空。<div class="endButtons"><button type="button" data-avalon-restart="1">重新開始</button><button type="button" data-avalon-menu="1">回主選單</button></div>`,"");
  log(`<b>${title}：</b>${reason}`);log("遊戲結束：AI短期記憶庫已清空。");render()
 }
 function showBrain(id){let p=S.players[id];if(!p||p.human)return;let b=$("brain");let rows=S.players.filter(q=>q.id!=id).map(q=>({name:q.name,t:p.trust[q.id]})).sort((a,b)=>b.t-a.t);b.style.display="block";b.innerHTML=`<b>${p.name}</b><br><span class=small>AI個性已隱藏。玩家只能從發言與行為判斷。</span><br><span class=small>玩家可手動標記他目前推測的陣營。</span><div class="markRow"><button class="markBtn blue" onclick="markPlayer(${id},'blue')">標記藍方</button><button class="markBtn red" onclick="markPlayer(${id},'red')">標記紅方</button><button class="markBtn clear" onclick="markPlayer(${id},'clear')">清除</button></div><hr style="border-color:#6c4c25"><b>AI短期記憶</b><br><span class=memoryLine>${p.memory&&p.memory.db.length?p.memory.db.slice(-5).map(e=>e.type).join("、"):"尚無公開事件"}</span><hr style="border-color:#6c4c25"><b>AI推理</b><br><span class=small>AI主觀信任，不是真實身份。</span><hr style="border-color:#6c4c25">${rows.map(r=>`${r.name}：${r.t>=0?"+":""}${r.t} ${r.t>=25?"偏信任":r.t<=-25?"懷疑":"觀望"}`).join("<br>")}`}
@@ -2659,7 +2735,17 @@ function seedPrivateNightModels(){
  S.players.forEach(viewer=>{if(viewer.human||!viewer.memory)return; drpEnsure(viewer); drpApplyPrivateInfo(viewer); drpGenerateWorlds(viewer);});
 }
 function clearAIMemories(){
- S.players.forEach(p=>{ if(!p.human && p.memory){ const per=p.memory.personality; p.memory=makeAIMemory(p.id,S.n); p.memory.personality=per; }});
+ // v7.0：只清「本局、每位AI自己的短期記憶」。
+ // 禁止觸碰跨局 AI_DATABASE / 訓練勝率庫 / 精華庫 / localStorage。
+ const n=S.n;
+ S.players.forEach(p=>{
+   if(!p.human && p.memory){
+     const per=p.memory.personality;
+     const fresh=makeAIMemory(p.id,n);
+     fresh.personality=per;
+     p.memory=fresh;
+   }
+ });
 }
 function suspiciousScoreFor(ai,id){
  if(!ai||!ai.memory)return ai&&ai.trust?-(ai.trust[id]||0):0;
@@ -3033,10 +3119,37 @@ function aiVote(p){
    else if(!yes && infoLow){yes=true; reason='override-info-low-needs-test';}
  }
  if(p.side==='evil'){
-   const evilInside=team.some(id=>S.players[id].side==='evil');
-   if(evilInside){yes=true; reason='evil-inside-team';}
-   else if(S.reject>=4){yes=true; reason='avoid-obvious-auto-red-win';}
-   else{yes=Math.random()<0.26; reason=yes?'evil-blend-in':'evil-disrupt-clean-team';}
+   const per=p.memory?.personality||{};
+   const evilInsideIds=team.filter(id=>S.players[id].side==='evil');
+   const evilInside=evilInsideIds.length>0;
+   const selfInside=team.includes(p.id);
+   const allyInside=evilInsideIds.some(id=>id!==p.id);
+   const knownEvilIds=S.players.filter(x=>x.side==='evil'&&x.role!=='奧伯倫'&&x.role!=='邪惡蘭斯洛特').map(x=>x.id);
+   const knownEvilOnTeam=team.filter(id=>knownEvilIds.includes(id));
+   const knownEvilApprovePressure=(S.pendingVotes||[]).filter((v,id)=>v===true && knownEvilIds.includes(id)).length;
+   const knownEvilRejectPressure=(S.pendingVotes||[]).filter((v,id)=>v===false && knownEvilIds.includes(id)).length;
+   const redSyncRisk=(knownEvilApprovePressure>=2 && evilInside) || (knownEvilRejectPressure>=2 && !evilInside);
+   const early=S.mission<=2;
+   const urgent=(S.red>=2 || S.blue>=2 || S.mission>=4 || S.reject>=3);
+   let hookChance=(per.backstab??.35);
+   hookChance += early ? .18 : 0;
+   hookChance += redSyncRisk ? .22 : 0;
+   hookChance += allyInside ? .10 : 0;
+   hookChance -= urgent ? (.22 + (per.panic??.45)*.24) : 0;
+   hookChance += ((per.exposeAvoid??.45)-.5)*.28;
+   hookChance=Math.max(.03,Math.min(.82,hookChance));
+   const panicBreak=urgent && Math.random()<(.25+(per.panic??.45)*.42);
+   if(S.reject>=4){yes=true; reason='avoid-obvious-auto-red-win';}
+   else if(panicBreak && evilInside){yes=true; reason='panic-breaks-backstab';}
+   else if(evilInside){
+     // 各紅方獨立決定是否倒鉤；可能全倒鉤，也可能沒人倒鉤。
+     if(Math.random()<hookChance){yes=false; reason=selfInside?'self-backstab-hide':'ally-backstab-hide';}
+     else {yes=true; reason='evil-inside-but-not-hooking';}
+   }else{
+     // 紅方也會同意乾淨藍隊洗白，但局勢急時較少裝。
+     const farmChance=Math.max(.08,Math.min(.62,(per.backstab??.35)*.45+(per.bluff??.4)*.22-(urgent?.22:0)));
+     yes=Math.random()<farmChance; reason=yes?'support-clean-team-to-farm-trust':'reject-clean-team';
+   }
  }
  // 一致性檢查：有乾淨隊還同意變數隊，或全可靠隊卻亂反對，寫入自我檢討庫。
  if(p.side==='good'){
@@ -3079,6 +3192,1255 @@ function v514Boot(){
 const _v514_old_seedPrivateNightModels=seedPrivateNightModels;
 seedPrivateNightModels=function(){_v514_old_seedPrivateNightModels(); v514Boot();};
 
+
+/* v5.3 Self Play Training：真正跑完整阿瓦隆訓練局，不再用隨機勝負 */
+(function(){
+const DB_KEY="AVALON_AI_DATABASE_V700";
+const MAX_ELITE=1000;
+
+function spLoad(){
+ try{return JSON.parse(localStorage.getItem(DB_KEY)||'{"games":0,"blueWins":0,"redWins":0,"assassinHits":0,"elite":[], "batches":[]}');}
+ catch(e){return {games:0,blueWins:0,redWins:0,assassinHits:0,elite:[],batches:[]};}
+}
+function spSave(db){
+ db.elite=(db.elite||[]).sort((a,b)=>(b.score||0)-(a.score||0)).slice(0,MAX_ELITE);
+ db.batches=(db.batches||[]).slice(-50);
+ localStorage.setItem(DB_KEY,JSON.stringify(db));
+}
+function spShuffle(a){for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+function spEvilNum(n){return n<=6?2:n<=9?3:4}
+function spTeamSize(n,m){return ({5:[2,3,2,3,3],6:[2,3,4,3,4],7:[2,3,3,4,4],8:[3,4,4,5,5],9:[3,4,4,5,5],10:[3,4,4,5,5]}[n]||[2,3,3,4,4])[m-1]}
+function spBuildRoles(n,opt){
+ let evil=spEvilNum(n), good=n-evil;
+ let roles=[];
+ if(opt.perc){roles.push("梅林","派西維爾"); good-=2;} else {roles.push("梅林"); good-=1;}
+ if(opt.mordred && evil>0){roles.push("莫德雷德"); evil--;}
+ if(opt.oberon && evil>0){roles.push("奧伯倫"); evil--;}
+ if(opt.perc && evil>0){roles.push("莫甘娜"); evil--;}
+ if(opt.lanc && good>0 && evil>0){roles.push("正義蘭斯洛特","邪惡蘭斯洛特"); good--; evil--;}
+ if(evil>0){roles.push("刺客"); evil--;}
+ while(evil-->0)roles.push("爪牙");
+ while(good-->0)roles.push("忠臣");
+ return spShuffle(roles).slice(0,n);
+}
+function spSide(role){
+ return ["刺客","莫甘娜","莫德雷德","奧伯倫","爪牙","邪惡蘭斯洛特"].includes(role)?"evil":"good";
+}
+function spPersonality(){
+ const bluff=Math.random(), suspicion=.35+Math.random()*.45, brave=Math.random(), bus=Math.random(), greed=Math.random();
+ return {
+  talk:Math.random(), suspicion, bluff,
+  brave, bus, protect:Math.random(), greed,
+  trustFarm:Math.random(),
+  // v8.8：每個紅方各自的倒鉤曲線；沒有預先約好誰倒鉤。
+  backstab:Math.max(0,Math.min(1,bluff*.45+bus*.30+(1-greed)*.25+(Math.random()-.5)*.28)),
+  exposeAvoid:Math.max(0,Math.min(1,suspicion*.45+bluff*.35+(1-brave)*.20+(Math.random()-.5)*.22)),
+  panic:Math.max(0,Math.min(1,(1-brave)*.45+greed*.25+Math.random()*.30)),
+  allyDistrust:Math.max(0,Math.min(1,suspicion*.45+bus*.30+Math.random()*.25))
+ };
+}
+function spNewGame(){
+ const n=S.n||7, opt=JSON.parse(JSON.stringify(S.opt||{})), diff=S.diff||"normal";
+ const roles=spBuildRoles(n,opt);
+ const ps=roles.map((role,id)=>({id,role,side:spSide(role),p:spPersonality(),trust:Array(n).fill(0),sus:Array(n).fill(25),speech:0}));
+ const evilIds=ps.filter(p=>p.side==="evil").map(p=>p.id);
+ const lancelotPlan=opt.lanc?Array.from({length:5},()=>Math.random()<.35):[];
+ return {n,opt,diff,ps,evilIds,leader:0,mission:1,blue:0,red:0,reject:0,history:[],claims:[],votes:[],lancelotPlan,swap:false,assassinHit:false};
+}
+function spApplyLancelot(g){
+ if(!g.opt.lanc)return;
+ if(g.lancelotPlan[g.mission-1]){
+  const gl=g.ps.find(p=>p.role==="正義蘭斯洛特");
+  const el=g.ps.find(p=>p.role==="邪惡蘭斯洛特");
+  if(gl&&el){[gl.side,el.side]=[el.side,gl.side]; g.swap=!g.swap;}
+ }
+}
+function spSusp(g,ai,target){
+ let s=ai.sus[target.id]||25;
+ g.history.forEach(h=>{
+  if(h.team.includes(target.id)&&h.result==="red")s+=12*h.fails;
+  if(h.team.includes(target.id)&&h.result==="blue")s-=6;
+ });
+ g.votes.slice(-10).forEach(v=>{
+  if(v.votes[target.id]===false && v.result==="blue")s+=4;
+  if(v.votes[target.id]===true && v.result==="red" && v.team.includes(target.id))s+=6;
+ });
+ if(target.id===ai.id)s-=18;
+ return Math.max(0,Math.min(100,s));
+}
+function spChooseTeam(g,leader){
+ const need=spTeamSize(g.n,g.mission);
+ let ids=g.ps.map(p=>p.id);
+ const isEvil=leader.side==="evil";
+ const evilIds=g.ps.filter(p=>p.side==="evil").map(p=>p.id);
+ let scored=ids.map(id=>({id,score:spSusp(g,leader,g.ps[id])}));
+ if(isEvil){
+  // 紅方自我對戰：會偽裝、會倒鉤，不串通
+  const doomed=evilIds.filter(id=>id!==leader.id && spSusp(g,leader,g.ps[id])>65);
+  let team=[leader.id];
+  if(doomed.length && leader.p.bus>.45){
+    // 賣掉高嫌疑隊友，不放他
+  }
+  const wantEvil = leader.p.trustFarm>.68 ? 0 : 1;
+  if(wantEvil>0){
+    const mates=evilIds.filter(id=>id!==leader.id && !doomed.includes(id));
+    if(mates.length)team.push(spShuffle(mates)[0]);
+  }
+  const good=scored.filter(x=>g.ps[x.id].side==="good").sort((a,b)=>a.score-b.score).map(x=>x.id);
+  for(const id of good){ if(team.length>=need)break; if(!team.includes(id))team.push(id); }
+  while(team.length<need){let id=spShuffle(ids)[0]; if(!team.includes(id))team.push(id);}
+  return team.slice(0,need);
+ }else{
+  scored.sort((a,b)=>a.score-b.score);
+  return scored.slice(0,need).map(x=>x.id);
+ }
+}
+function spVote(g,ai,team,priorVotes){
+ const risk=team.reduce((s,id)=>s+spSusp(g,ai,g.ps[id]),0)/team.length;
+ let approve=risk<45;
+ if(risk<30)approve=true; // 資訊不足/低風險偏同意
+ if(g.history.some(h=>h.result==="red" && sameArray(h.team,team)))approve=false;
+ if(ai.side==="evil"){
+  const evilOn=team.filter(id=>g.ps[id].side==="evil");
+  const doomedMate=evilOn.find(id=>id!==ai.id && spSusp(g,ai,g.ps[id])>65);
+  const priorEvilApprove=priorVotes.filter((v,id)=>v===true && g.ps[id]&&g.ps[id].side==="evil").length;
+  const priorEvilReject=priorVotes.filter((v,id)=>v===false && g.ps[id]&&g.ps[id].side==="evil").length;
+  const early=g.mission<=2;
+  const urgent=(g.red>=2 || g.blue>=2 || g.mission>=4 || g.reject>=3);
+  const syncRisk=(priorEvilApprove>=2&&evilOn.length>0)||(priorEvilReject>=2&&evilOn.length===0);
+  let hook=ai.p.backstab + (early?.18:0) + (syncRisk?.20:0) + (doomedMate?.18:0) - (urgent?(.24+ai.p.panic*.30):0);
+  hook=Math.max(.02,Math.min(.86,hook));
+  const panicBreak=urgent && Math.random()<(.24+ai.p.panic*.42);
+  if(g.reject>=4)approve=true;
+  else if(doomedMate && Math.random()<Math.max(.15,ai.p.bus*.75))approve=false;
+  else if(evilOn.length>0){
+    approve=panicBreak ? true : !(Math.random()<hook);
+  }else{
+    const farm=Math.max(.06,Math.min(.64,ai.p.trustFarm*.35+ai.p.backstab*.35+ai.p.bluff*.18-(urgent?.24:0)));
+    approve=Math.random()<farm;
+  }
+ }
+ if(g.diff==="easy"&&Math.random()<.18)approve=!approve;
+ return approve;
+}
+function sameArray(a,b){return a.length===b.length && a.every(x=>b.includes(x));}
+function spMission(g,team){
+ let fails=0, reds=team.filter(id=>g.ps[id].side==="evil");
+ reds.forEach(id=>{
+  const p=g.ps[id];
+  if(p.role==="邪惡蘭斯洛特" || (p.role==="正義蘭斯洛特" && p.side==="evil")){fails++;return;}
+  const manyReds=reds.length>1;
+  const early=g.mission<=2;
+  const urgent=(g.red>=2 || g.blue>=2 || g.mission>=4);
+  let hook=p.p.backstab*.46 + p.p.exposeAvoid*.28 + p.p.trustFarm*.16 + (early?.22:0) + (manyReds?.14:0) - (urgent?(.30+p.p.panic*.28):0);
+  if(p.role==="奧伯倫") hook+=.12;
+  hook=Math.max(.02,Math.min(.88,hook));
+  const panicFail=urgent && Math.random()<(.30+p.p.panic*.42);
+  const shouldHook=!panicFail && Math.random()<hook;
+  if(!shouldHook)fails++;
+ });
+ const needFail=(g.n>=7 && g.mission===4)?2:1;
+ return {fails,result:fails>=needFail?"red":"blue"};
+}
+function spSpeech(g,context,team){
+ // 訓練用：生成簡短公開發言證據，讓資料庫可學策略，不共享隱藏視覺
+ let speakers=spShuffle(g.ps.filter(p=>p.speech<5)).slice(0,3);
+ speakers.forEach(ai=>{
+  if(Math.random()>(.18+ai.p.talk*.45))return;
+  ai.speech++;
+  let target=spShuffle(g.ps.filter(x=>x.id!==ai.id))[0];
+  if(context==="fail"){
+    const candidates=team.map(id=>g.ps[id]).sort((a,b)=>spSusp(g,ai,b)-spSusp(g,ai,a));
+    target=candidates[0]||target;
+  }
+  if(ai.side==="evil" && ai.p.bus>.55){
+    const mate=g.ps.find(x=>x.side==="evil"&&x.id!==ai.id&&spSusp(g,ai,x)>55);
+    if(mate)target=mate;
+  }
+  g.claims.push({m:g.mission,speaker:ai.id,target:target.id,context,level:spSusp(g,ai,target)});
+ });
+}
+function spAssassin(g){
+ const assassin=g.ps.find(p=>p.role==="刺客"||p.side==="evil");
+ if(!assassin)return false;
+ const goods=g.ps.filter(p=>p.side==="good");
+ let scored=goods.map(p=>{
+  let score=20;
+  g.claims.forEach(c=>{
+   if(c.speaker===p.id && c.level>45)score+=8;
+   if(c.target===p.id && g.ps[c.speaker].side==="evil")score+=4;
+  });
+  g.history.forEach(h=>{
+   if(h.team.includes(p.id)&&h.result==="blue")score+=3;
+   if(h.team.includes(p.id)&&h.result==="red")score-=2;
+  });
+  if(p.role==="派西維爾")score+=7;
+  if(p.role==="梅林")score+=14;
+  return {p,score:score+Math.random()*18};
+ }).sort((a,b)=>b.score-a.score);
+ // 不固定刺最高，保留不確定性
+ const pick=Math.random()<.72?scored[0]:scored[Math.min(scored.length-1,1+Math.floor(Math.random()*2))];
+ return pick&&pick.p.role==="梅林";
+}
+function spEliteScore(g,winner){
+ let score=0;
+ if(g.history.length>=5)score+=20;
+ if(g.claims.length>=5)score+=12;
+ if(g.assassinHit)score+=30;
+ const bus=g.claims.some(c=>g.ps[c.speaker].side==="evil"&&g.ps[c.target].side==="evil");
+ if(bus)score+=32;
+ if(winner==="red")score+=8;
+ if(g.blue===2&&g.red===2)score+=18;
+ return score+Math.floor(Math.random()*15);
+}
+function spRunOne(){
+ const g=spNewGame();
+ while(g.blue<3 && g.red<3 && g.mission<=5){
+  spApplyLancelot(g);
+  let passed=false, team=null, votes=null;
+  for(let attempt=0;attempt<5 && !passed;attempt++){
+   const leader=g.ps[g.leader%g.n];
+   team=spChooseTeam(g,leader);
+   spSpeech(g,"team",team);
+   votes=[];
+   for(let i=0;i<g.n;i++)votes[i]=spVote(g,g.ps[i],team,votes);
+   const yes=votes.filter(Boolean).length;
+   passed=yes>g.n/2;
+   g.votes.push({m:g.mission,team:[...team],votes:[...votes],passed,result:null});
+   if(!passed){g.reject++; g.leader=(g.leader+1)%g.n;}
+  }
+  if(!passed){g.red=3; break;}
+  const mr=spMission(g,team);
+  g.history.push({m:g.mission,team:[...team],fails:mr.fails,result:mr.result});
+  g.votes[g.votes.length-1].result=mr.result;
+  if(mr.result==="blue")g.blue++; else g.red++;
+  if(mr.result==="red")spSpeech(g,"fail",team); else spSpeech(g,"success",team);
+  g.mission++; g.leader=(g.leader+1)%g.n;
+ }
+ let winner=g.red>=3?"red":"blue";
+ if(winner==="blue"){
+  g.assassinHit=spAssassin(g);
+  if(g.assassinHit)winner="red";
+ }
+ return {g,winner};
+}
+window.trainAvalonSelfPlay=function(count=32){
+ count=Math.max(1,Math.min(1000,Number(count)||32));
+ const db=spLoad();
+ let batch={t:Date.now(),count,blue:0,red:0,assassinHits:0,eliteAdded:0,best:[]};
+ for(let i=0;i<count;i++){
+  const {g,winner}=spRunOne();
+  db.games++;
+  if(winner==="blue"){db.blueWins++;batch.blue++;}else{db.redWins++;batch.red++;}
+  if(g.assassinHit){db.assassinHits++;batch.assassinHits++;}
+  const score=spEliteScore(g,winner);
+  const rec={t:Date.now(),winner,score,n:g.n,diff:g.diff,opt:g.opt,history:g.history,claims:g.claims.slice(-12),assassinHit:g.assassinHit,blue:g.blue,red:g.red};
+  if(score>=45){db.elite.push(rec);batch.eliteAdded++;batch.best.push(rec);}
+ }
+ batch.best=batch.best.sort((a,b)=>b.score-a.score).slice(0,5);
+ db.batches.push(batch);
+ spSave(db);
+ const total=Math.max(1,db.blueWins+db.redWins);
+ const bb=(batch.blue*100/count).toFixed(1), rr=(batch.red*100/count).toFixed(1);
+ const tb=(db.blueWins*100/total).toFixed(1), tr=(db.redWins*100/total).toFixed(1);
+ const best=batch.best.map(x=>`・${x.winner==="blue"?"藍":"紅"}勝｜${x.score}分｜${x.history.length}任務｜刺客${x.assassinHit?"成功":"未中"}`).join("<br>");
+ log(`<b>Self-play 訓練完成</b><br>本批 ${count}局：藍 ${batch.blue}勝(${bb}%)／紅 ${batch.red}勝(${rr}%)｜刺客成功 ${batch.assassinHits}｜精華 ${batch.eliteAdded}<br>總計 ${db.games}局：藍 ${tb}%／紅 ${tr}%｜永久精華 ${db.elite.length}/${MAX_ELITE}<br>${best}`);
+ return db;
+};
+window.showAvalonSelfPlayStats=function(){
+ const db=spLoad();
+ const total=Math.max(1,db.blueWins+db.redWins);
+ log(`<b>AI勝率資料庫</b><br>總局數：${db.games}<br>藍勝率：${(db.blueWins*100/total).toFixed(1)}%｜紅勝率：${(db.redWins*100/total).toFixed(1)}%<br>刺客成功：${db.assassinHits}<br>精華：${(db.elite||[]).length}/${MAX_ELITE}`);
+ return db;
+};
+function addSelfPlayButtons(){
+ const c=document.querySelector(".controls");
+ if(!c || document.getElementById("selfPlay32"))return;
+ const wrap=document.createElement("span");
+ wrap.className="pill";
+ wrap.innerHTML=`Self-play
+ <button class="back" id="selfPlay32">32局</button>
+ <button class="back" id="selfPlay100">100局</button>
+ <button class="back" id="selfPlay1000">1000局</button>
+ <button class="back" id="selfPlayStats">統計</button>`;
+ c.appendChild(wrap);
+ document.getElementById("selfPlay32").onclick=()=>trainAvalonSelfPlay(32);
+ document.getElementById("selfPlay100").onclick=()=>trainAvalonSelfPlay(100);
+ document.getElementById("selfPlay1000").onclick=()=>trainAvalonSelfPlay(1000);
+ document.getElementById("selfPlayStats").onclick=()=>showAvalonSelfPlayStats();
+}
+setTimeout(addSelfPlayButtons,900);
+})();
+
 </script>
+
+
+<script>
+/* v7.0 Low-FX Autopilot + Memory/DB Split：託管/訓練進入低耗能模式；降低輪詢；避免反覆 DOM 操作。 */
+(function(){
+'use strict';
+const MAX_KEY='AVALON_V69_TRAIN_MAX';
+const BATCH=32;
+let host=false;
+let fast=false;
+let driving=false;
+let timer=null;
+let trainStop=false;
+let autoNext=true;
+let nextScheduled=false;
+let wrapped=false;
+let lastRecorded=0;
+let lastFxClear=0;
+let uiInstalled=false;
+let uiTick=0;
+function $(id){return document.getElementById(id)}
+function getS(){try{return S}catch(e){return null}}
+function say(m){try{if(typeof log==='function')log(m);else console.log(String(m).replace(/<[^>]*>/g,''))}catch(e){console.log(m)}}
+function setBodyFast(on,training=false){
+  fast=!!on;
+  try{
+    document.body.classList.toggle('autopilotFast', !!on && !training);
+    document.body.classList.toggle('trainingFast', !!on && !!training);
+  }catch(e){}
+}
+function gameReady(){const s=getS();return !!(s&&Array.isArray(s.players)&&s.players.length)}
+function pct(a,b){return b?((a*100/b).toFixed(1)+'%'):'0.0%'}
+function getMax(){let v=parseInt(localStorage.getItem(MAX_KEY)||localStorage.getItem('AVALON_V67_TRAIN_MAX')||'1024',10);if(!Number.isFinite(v))v=1024;v=Math.max(32,Math.min(1000000,v));return v;}
+function setMax(v){v=parseInt(v,10);if(!Number.isFinite(v))v=1024;v=Math.max(32,Math.min(1000000,v));localStorage.setItem(MAX_KEY,String(v));return v;}
+function clearFx(force=false){
+  const now=Date.now();
+  if(!force && now-lastFxClear<650)return;
+  lastFxClear=now;
+  try{document.querySelectorAll('.overlay,.verifyOverlay,.swordOverlay,.assassinOverlay,.ladyResultOverlay,.contextOverlay,.voteRevealOverlay,.speech,.thumbMark').forEach(x=>x.remove())}catch(e){}
+}
+function setFastOnS(){const s=getS(); if(s){s.speed=0; try{if($('aiSpeed')){$('aiSpeed').value=0;if($('speedText'))$('speedText').textContent='0.0秒'}}catch(e){}}}
+function cleanUI(){const c=document.querySelector('.controls'); if(!c)return; c.querySelectorAll('.pill').forEach(p=>{if(p.id==='v69Panel')return; const t=p.textContent||''; if(t.includes('Self-play')||t.includes('玩家託管')||t.includes('高速託管')||t.includes('AI訓練'))p.remove();});}
+function hostText(){const b=$('v69Host'); if(b)b.textContent='玩家託管：'+(host?'ON':'OFF'); const n=$('v69AutoNext'); if(n)n.textContent='自動下一局：'+(autoNext?'ON':'OFF');}
+function installUI(){
+  const c=document.querySelector('.controls'); if(!c)return;
+  if(uiInstalled && $('v69Panel')){hostText();return;}
+  cleanUI();
+  if($('v69Panel')){uiInstalled=true;hostText();return;}
+  const span=document.createElement('span'); span.className='pill'; span.id='v69Panel';
+  span.innerHTML=`AI訓練 <button class="back" id="v69Train32" type="button">一次32局</button> 最多 <input id="v69Max" type="number" min="1" step="1" value="${getMax()}" style="width:92px;background:#1a0d06;color:#fff;border:1px solid #906b35;border-radius:9px;padding:6px"> 局 <button class="back" id="v69Apply" type="button">套用</button> <button class="back" id="v69TrainMax" type="button">跑到上限</button> <button class="back" id="v69Stop" type="button">停止</button> <button class="back" id="v69Stats" type="button">統計</button> <button class="back" id="v69Host" type="button">玩家託管：OFF</button> <button class="back" id="v69AutoNext" type="button">自動下一局：ON</button> <span style="color:#bfe8ff">低耗能</span>`;
+  c.appendChild(span); uiInstalled=true; hostText();
+}
+function dbLoad(){try{return JSON.parse(localStorage.getItem('AVALON_AI_DATABASE_V700')||'{"games":0,"blueWins":0,"redWins":0,"assassinHits":0,"elite":[],"batches":[],"liveGames":0}')}catch(e){return {games:0,blueWins:0,redWins:0,assassinHits:0,elite:[],batches:[],liveGames:0}}}
+function dbSave(db){try{db.elite=(db.elite||[]).slice(-1000); db.batches=(db.batches||[]).slice(-200); localStorage.setItem('AVALON_AI_DATABASE_V700',JSON.stringify(db));}catch(e){}}
+function recordLive(title,reason){const now=Date.now(); if(now-lastRecorded<300)return; const txt=String(title||'')+' '+String(reason||''); let w=txt.includes('藍')?'blue':txt.includes('紅')?'red':''; if(!w)return; lastRecorded=now; const db=dbLoad(); db.games=(db.games||0)+1; db.liveGames=(db.liveGames||0)+1; if(w==='blue')db.blueWins=(db.blueWins||0)+1; else db.redWins=(db.redWins||0)+1; if(txt.includes('刺客成功'))db.assassinHits=(db.assassinHits||0)+1; dbSave(db);}
+function showStats(){const db=dbLoad(); const total=(db.blueWins||0)+(db.redWins||0); say(`<b>AI 勝率資料庫 v7.0</b><br>總局數：${db.games||0}｜託管實戰：${db.liveGames||0}<br>藍勝率：${pct(db.blueWins||0,total)}｜紅勝率：${pct(db.redWins||0,total)}<br>刺客成功：${db.assassinHits||0}<br>精華：${(db.elite||[]).length}/1000<br>訓練上限：${getMax()} 局<br>模式：低耗能託管，關閉 glow/filter/浮層動畫`); return db;}
+function safeTeam(){const s=getS(); if(!s)return; const need=(teamSize[s.n]&&teamSize[s.n][s.mission-1])||3; const leader=s.players[s.leader]||s.players[0]; let team=[]; try{team=aiChooseTeam(leader,need)}catch(e){} if(!Array.isArray(team)||team.length<need){team=s.players.map(p=>p.id).sort((a,b)=>(leader.trust?.[b]||0)-(leader.trust?.[a]||0)).slice(0,need)} s.team=team.slice(0,need); s.selected=[...s.team];}
+function safeVote(){const s=getS(); if(!s||!s.team)return; s.pendingVotes=[]; for(const p of s.players){let v=true; try{v=aiVote(p)}catch(e){ if(p.side==='evil')v=s.team.some(id=>s.players[id].side==='evil')||Math.random()<.45; else v=Math.random()<.72; } s.pendingVotes[p.id]=!!v; } const yes=s.pendingVotes.filter(Boolean).length,no=s.n-yes; try{rememberAndModelPublicEvent({type:'vote',approve:yes,reject:no,team:s.team.map(i=>s.players[i].name),teamIds:[...s.team],approvers:s.pendingVotes.map((v,i)=>v?i:null).filter(i=>i!==null),rejecters:s.pendingVotes.map((v,i)=>v===false?i:null).filter(i=>i!==null)})}catch(e){} try{return finishVoteAfterReveal(yes,no)}catch(e){} }
+function safeMission(){const s=getS(); if(!s||!s.team)return; s.humanMissionChoice=null; try{s.missionCards=s.team.map(id=>({id,card:missionCard(s.players[id])}))}catch(e){s.missionCards=s.team.map(id=>({id,card:s.players[id].side==='evil'?'fail':'success'}))} try{return resolveMission()}catch(e){} }
+function safeSwordGive(){const s=getS(); if(!s)return; const valid=s.swordValidIds||(s.team||[]).filter(id=>id!==s.leader); const id=valid[0]??(s.team||[])[0]; if(id!=null){try{return giveSword(id)}catch(e){s.phase=''; s.players[id].sword=true; return safeVote();}}}
+function safeSwordTarget(){const s=getS(); if(!s)return; s.pendingSwordTarget='SKIP'; s.phase=''; s.swordTargetValidIds=[]; try{return resolveMission()}catch(e){}}
+function safeLady(){const s=getS(); if(!s)return; const h=s.players.find(p=>p.lady)||s.players[0]; const valid=s.ladyValidIds||s.players.filter(p=>p.id!==h.id&&!p.wasLady).map(p=>p.id); const id=valid[0]??s.players.find(p=>p.id!==h.id)?.id; if(id!=null){try{return ladyResolve(h,s.players[id])}catch(e){}}}
+function safeAssassin(){const s=getS(); if(!s)return; let t=null; try{t=aiAssassinPick()}catch(e){} t=t||s.players.find(p=>p.side==='good'&&p.role!=='梅林')||s.players.find(p=>p.side==='good')||s.players[0]; try{return assassinate(t.id)}catch(e){}}
+function wrapCore(){if(wrapped)return; wrapped=true;
+ try{const old=showVoteRevealOverlay; window.showVoteRevealOverlay=function(){if(fast||host)return; return old.apply(this,arguments)}}catch(e){}
+ try{const old=showVerifyOverlay; window.showVerifyOverlay=function(cards,failCount,needFail,ok,onDone){if(fast||host){if(typeof onDone==='function')onDone();return;} return old.apply(this,arguments)}}catch(e){}
+ try{const old=showLadyResultOverlay; window.showLadyResultOverlay=function(){if(fast||host)return; return old.apply(this,arguments)}}catch(e){}
+ try{const old=showAssassinEffect; window.showAssassinEffect=function(){if(fast||host)return; return old.apply(this,arguments)}}catch(e){}
+ try{const old=showThumbs; window.showThumbs=function(){if(fast||host)return; return old.apply(this,arguments)}}catch(e){}
+ try{const old=aiSpeak; window.aiSpeak=function(){if(fast||host)return; return old.apply(this,arguments)}}catch(e){}
+ try{const old=aiMaybeSpeak; window.aiMaybeSpeak=function(){if(fast||host)return; return old.apply(this,arguments)}}catch(e){}
+ try{const old=start; window.start=function(){const keep=host; nextScheduled=false; const ret=old.apply(this,arguments); if(keep){setBodyFast(true); setFastOnS(); setTimeout(()=>{clearFx(true); driveMany(12)},40);} hostText(); return ret;}}catch(e){}
+ try{const old=endGame; window.endGame=function(title,reason){recordLive(title,reason); const ret=old.apply(this,arguments); clearFx(true); hostText(); if(host&&autoNext)scheduleNextGame(); return ret;}}catch(e){}
+ try{const old=chooseTeamPhase; window.chooseTeamPhase=function(){if(host){const s=getS(); if(!s||s.gameOver)return; setBodyFast(true); setFastOnS(); clearFx(); try{applyLancelotSwapIfNeeded()}catch(e){} s.team=[];s.selected=[];s.players.forEach(p=>p.sword=false); safeTeam(); s.phase=''; return afterTeamChosen();} return old.apply(this,arguments)}}catch(e){}
+ try{const old=votePhase; window.votePhase=function(){if(host){setBodyFast(true); setFastOnS(); clearFx(); return safeVote();} return old.apply(this,arguments)}}catch(e){}
+ try{const old=missionCardPhase; window.missionCardPhase=function(){if(host){setBodyFast(true); setFastOnS(); clearFx(); return safeMission();} return old.apply(this,arguments)}}catch(e){}
+ try{const old=ladyPhase; window.ladyPhase=function(){if(host){setBodyFast(true); setFastOnS(); clearFx(); return safeLady();} return old.apply(this,arguments)}}catch(e){}
+ try{const old=assassinPhase; window.assassinPhase=function(){if(host){setBodyFast(true); setFastOnS(); clearFx(); return safeAssassin();} return old.apply(this,arguments)}}catch(e){}
+ try{const old=resolveMission; window.resolveMission=function(){if(host){const s=getS(); if(s){const holder=s.players&&s.players.find(p=>p.sword); if(holder&&holder.human&&s.pendingSwordTarget==null)s.pendingSwordTarget='SKIP';}} return old.apply(this,arguments)}}catch(e){}
+}
+function scheduleNextGame(){if(!host||!autoNext||nextScheduled)return; nextScheduled=true; say('<b>本局已結束。</b>低耗能託管保持 ON，0.5秒後另開新局。'); setTimeout(()=>{if(!host||!autoNext){nextScheduled=false;return;} try{clearFx(true); setBodyFast(true); start();}catch(e){console.warn('v7.0 next game',e); nextScheduled=false;}},500);}
+function drive(){if(!host||driving)return; driving=true; try{wrapCore(); if((++uiTick)%4===0)installUI(); if(!gameReady())return; const s=getS(); setBodyFast(true); setFastOnS(); clearFx(); if(s.gameOver){scheduleNextGame();return;} if(s.phase==='teamPick')return chooseTeamPhase(); if(s.phase==='swordPick')return safeSwordGive(); if(s.phase==='swordTargetPick')return safeSwordTarget(); if(s.phase==='ladyPick')return safeLady(); if(s.phase==='assassinPick')return safeAssassin(); if(s.pendingVotes&&s.pendingVotes.some(v=>v===null))return safeVote(); const tx=(($('phase')||{}).textContent||'')+' '+(($('status')||{}).textContent||''); if(tx.includes('指派任務'))return chooseTeamPhase(); if(tx.includes('投票'))return safeVote(); if(tx.includes('秘密出任務')||tx.includes('出任務')||tx.includes('任務卡已提交'))return safeMission(); if(tx.includes('湖中女神'))return safeLady(); if(tx.includes('刺殺梅林'))return safeAssassin(); }catch(e){console.warn('v7.0 drive',e)} finally{driving=false;}}
+function driveMany(n){for(let i=0;i<n;i++)setTimeout(drive,i*35)}
+function toggleHost(){host=!host; window.AVALON_V69_HOST=host; hostText(); if(host){wrapCore(); setBodyFast(true); setFastOnS(); clearFx(true); say('<b>玩家託管已開啟。</b>v7.0 低耗能模式：關閉發光動畫、投票/任務浮層、發言泡泡，降低輪詢避免卡頓。'); driveMany(16); if(!timer)timer=setInterval(drive,220);}else{setBodyFast(false); nextScheduled=false; if(timer){clearInterval(timer);timer=null;} clearFx(true); say('<b>玩家託管已關閉。</b>動畫恢復。');}}
+function trainBatch(n=BATCH){setBodyFast(true,true); wrapCore(); const db=trainAvalonSelfPlay(n); setBodyFast(false); showStats(); return db;}
+function trainLoop(){if(trainStop){trainStop=false; setBodyFast(false); say('<b>訓練已停止。</b>'); return;} const db=dbLoad(); const max=getMax(); const done=db.games||0; if(done>=max){setBodyFast(false); say(`<b>訓練到上限完成。</b><br>${done}/${max}`); showStats(); return;} const left=max-done; trainBatch(Math.min(BATCH,left)); setTimeout(trainLoop,0);}
+document.addEventListener('click',function(ev){const id=ev.target&&ev.target.id; if(!id)return; if(id==='v69Host'){ev.preventDefault(); toggleHost();} else if(id==='v69AutoNext'){ev.preventDefault(); autoNext=!autoNext; if(!autoNext)nextScheduled=false; hostText(); say('<b>自動下一局：'+(autoNext?'ON':'OFF')+'</b>');} else if(id==='v69Train32'){ev.preventDefault(); trainBatch(BATCH);} else if(id==='v69Apply'){ev.preventDefault(); const v=setMax(($('v69Max')||{}).value); if($('v69Max'))$('v69Max').value=v; say(`<b>最多訓練局數已改成 ${v}。</b>`);} else if(id==='v69TrainMax'){ev.preventDefault(); trainStop=false; say('<b>開始訓練到上限。</b>每批32局，訓練期間使用低耗能無動畫模式。'); trainLoop();} else if(id==='v69Stop'){ev.preventDefault(); trainStop=true;} else if(id==='v69Stats'){ev.preventDefault(); showStats();}},true);
+try{window.showAvalonSelfPlayStats=showStats;}catch(e){}
+setInterval(()=>{wrapCore(); installUI(); hostText();},1200);
+setTimeout(()=>{wrapCore(); installUI(); say('<b>v7.0 已載入：</b>低耗能託管；關閉 glow/filter/浮層動畫；輪詢降頻。');},900);
+})();
+</script>
+
+
+<script>
+/* v7.0：記憶庫與數據庫完全分離。
+   - 每位 AI 的 memory 是單局短期記憶，結算後可清。
+   - AVALON_AI_DATABASE_V700 是跨局永久訓練資料，不因 endGame/start/clearAIMemories 被清。
+*/
+(function(){
+'use strict';
+const NEW_KEY='AVALON_AI_DATABASE_V700';
+const OLD_KEYS=['AVALON_SELFPLAY_ELITE_V530','AVALON_V69_TRAIN_DB','AVALON_SELFPLAY_DB'];
+function read(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}}
+function write(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
+function emptyDB(){return {version:'7.0',games:0,blueWins:0,redWins:0,assassinHits:0,elite:[],batches:[],liveGames:0,records:[]}}
+function normalize(db){db=db&&typeof db==='object'?db:emptyDB();db.version='7.0';db.games=+db.games||0;db.blueWins=+db.blueWins||0;db.redWins=+db.redWins||0;db.assassinHits=+db.assassinHits||0;db.liveGames=+db.liveGames||0;db.elite=Array.isArray(db.elite)?db.elite.slice(-1000):[];db.batches=Array.isArray(db.batches)?db.batches.slice(-300):[];db.records=Array.isArray(db.records)?db.records.slice(-3000):[];return db}
+function merge(a,b){a=normalize(a);b=normalize(b);if((b.games||0)>(a.games||0)){a.games=b.games||a.games;a.blueWins=b.blueWins||a.blueWins;a.redWins=b.redWins||a.redWins;a.assassinHits=b.assassinHits||a.assassinHits;a.liveGames=b.liveGames||a.liveGames;}a.elite=[...(a.elite||[]),...(b.elite||[])].slice(-1000);a.batches=[...(a.batches||[]),...(b.batches||[])].slice(-300);a.records=[...(a.records||[]),...(b.records||[])].slice(-3000);return normalize(a)}
+function loadDB(){let db=read(NEW_KEY)||emptyDB();for(const k of OLD_KEYS){const old=read(k);if(old)db=merge(db,old)}write(NEW_KEY,normalize(db));return normalize(db)}
+function saveDB(db){return write(NEW_KEY,normalize(db))}
+window.AvalonAIDB={key:NEW_KEY,load:loadDB,save:saveDB};
+// 啟動時只做遷移，不清任何舊資料。
+loadDB();
+
+// 最後保險：無論前面版本怎麼定義，clearAIMemories 只能重建每位AI自己的短期記憶。
+window.clearAIMemories=function(){
+  const s=window.S||S; if(!s||!Array.isArray(s.players))return;
+  s.players.forEach(p=>{
+    if(!p.human && p.memory){
+      const per=p.memory.personality;
+      const fresh=makeAIMemory(p.id,s.n);
+      fresh.personality=per;
+      p.memory=fresh;
+    }
+  });
+};
+
+const prevTrain=window.trainAvalonSelfPlay;
+if(typeof prevTrain==='function'){
+  window.trainAvalonSelfPlay=function(count){
+    const before=loadDB();
+    const result=prevTrain.call(this,count);
+    const after=loadDB();
+    saveDB(merge(before,after));
+    return loadDB();
+  };
+}
+window.showAvalonV70Stats=function(){
+  const db=loadDB();
+  const total=Math.max(1,(db.blueWins||0)+(db.redWins||0));
+  const blue=((db.blueWins||0)*100/total).toFixed(1);
+  const red=((db.redWins||0)*100/total).toFixed(1);
+  const msg=`<b>AI勝率資料庫 v7.0</b><br>總局數：${db.games||0}<br>藍勝率：${blue}%｜紅勝率：${red}%<br>刺客成功：${db.assassinHits||0}<br>精華：${(db.elite||[]).length}/1000<br><span class=small>結算只清每位AI的本局記憶，不清跨局數據庫。</span>`;
+  try{log(msg)}catch(e){console.log(msg.replace(/<[^>]*>/g,''))}
+  return db;
+};
+setTimeout(()=>{try{log('<b>v7.0 已載入：</b>短期記憶庫與AI勝率資料庫已分離；結算只清每位AI自己的本局記憶。')}catch(e){}},1300);
+})();
+</script>
+
+<script>
+/* Avalon AI v8.0 Headless Architecture
+   - Training is fully separated from DOM/UI game loop.
+   - Per-player short memory is created and discarded inside each simulated game.
+   - Long database is saved once per 32-game batch, never cleared by game reset.
+*/
+(function(){
+'use strict';
+const V8_KEY='AVALON_AI_V8_HEADLESS_DB';
+const V8_BATCH=32;
+const WAIT_MS=35;
+let training=false;
+let stopFlag=false;
+let installed=false;
+let session=null;
+window.__AvalonV8RAMDB = window.__AvalonV8RAMDB || null;
+function $id(id){return document.getElementById(id)}
+function pct(a,b){return ((a*100)/Math.max(1,b)).toFixed(1)}
+function clamp(x,a,b){return Math.max(a,Math.min(b,x))}
+function rint(n){return Math.floor(Math.random()*n)}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=rint(i+1);[a[i],a[j]]=[a[j],a[i]]}return a}
+function avg(a){return a.length?a.reduce((x,y)=>x+y,0)/a.length:0}
+function getMenuConfig(){
+ const n=Number($id('playerCount')?.value)||5;
+ const diff=$id('difficulty')?.value||'hard';
+ const opt={
+  perc:!!$id('optPerc')?.checked,
+  mordred:!!$id('optMordred')?.checked,
+  oberon:!!$id('optOberon')?.checked,
+  lady:!!$id('optLady')?.checked,
+  sword:!!$id('optSword')?.checked,
+  lanc:!!$id('optLanc')?.checked
+ };
+ return {n,diff,opt};
+}
+function blankDB(){return {
+ version:'8.1', createdAt:Date.now(), updatedAt:Date.now(), games:0, blueWins:0, redWins:0,
+ assassinHits:0, batches:0, elite:[], recent:[], role:{}, mission:{}, vote:{approved:0,rejected:0,total:0},
+ combo:{}, meta:{lastBatch:null,lastSession:null}
+}}
+function normalizeDB(db){
+ db=Object.assign(blankDB(),db||{});
+ db.role=db.role||{}; db.mission=db.mission||{}; db.vote=db.vote||{approved:0,rejected:0,total:0}; db.combo=db.combo||{}; db.meta=db.meta||{};
+ db.games=Number(db.games)||0; db.blueWins=Number(db.blueWins)||0; db.redWins=Number(db.redWins)||0; db.assassinHits=Number(db.assassinHits)||0; db.batches=Number(db.batches)||0;
+ db.elite=Array.isArray(db.elite)?db.elite:[]; db.recent=Array.isArray(db.recent)?db.recent:[];
+ return db;
+}
+function loadDB(){
+ if(window.__AvalonV8RAMDB) return normalizeDB(window.__AvalonV8RAMDB);
+ try{const raw=localStorage.getItem(V8_KEY); if(raw){window.__AvalonV8RAMDB=normalizeDB(JSON.parse(raw)); return window.__AvalonV8RAMDB;}}catch(e){console.warn('v8 DB load failed',e)}
+ window.__AvalonV8RAMDB=blankDB();
+ return window.__AvalonV8RAMDB;
+}
+function saveDB(db){
+ db=normalizeDB(db); db.updatedAt=Date.now(); window.__AvalonV8RAMDB=db;
+ try{localStorage.setItem(V8_KEY,JSON.stringify(db)); db.meta.saveStatus='localStorage OK';}
+ catch(e){db.meta.saveStatus='RAM only：localStorage 可能已滿，請先匯出DB或清舊資料'; console.warn('v8 DB save failed, kept in RAM',e)}
+ return db;
+}
+function clearShortMem(players){players.forEach(p=>{p.memory={public:[], suspicion:Array(players.length).fill(.5), trust:Array(players.length).fill(.5)}})}
+const evilCountByN={5:2,6:2,7:3,8:3,9:3,10:4};
+const teamSizeByN={5:[2,3,2,3,3],6:[2,3,4,3,4],7:[2,3,3,4,4],8:[3,4,4,5,5],9:[3,4,4,5,5],10:[3,4,4,5,5]};
+function buildRoles(n,opt){
+ const evilN=evilCountByN[n]||2;
+ let goodRoles=['梅林'];
+ if(opt.perc) goodRoles.push('派西維爾');
+ while(goodRoles.length<n-evilN) goodRoles.push('忠臣');
+ let evilRoles=['刺客'];
+ // 若玩家勾奧伯倫，優先確保他真的進牌組；人數不足時取代普通爪牙/莫甘娜，而不是被擠掉。
+ if(opt.oberon && evilRoles.length<evilN) evilRoles.push('奧伯倫');
+ if(opt.perc && evilRoles.length<evilN) evilRoles.push('莫甘娜');
+ if(opt.mordred && evilRoles.length<evilN) evilRoles.push('莫德雷德');
+ while(evilRoles.length<evilN) evilRoles.push('爪牙');
+ return shuffle(goodRoles.map(role=>({role,side:'good'})).concat(evilRoles.map(role=>({role,side:'evil'})))).map((x,i)=>({id:i,name:i?'AI'+i:'玩家',role:x.role,side:x.side,baseSide:x.side,human:i===0,memory:null}));
+}
+function initState(cfg){
+ const players=buildRoles(cfg.n,cfg.opt);
+ clearShortMem(players);
+ const s={n:cfg.n,diff:cfg.diff,opt:cfg.opt,players,leader:rint(cfg.n),mission:0,reject:0,blue:0,red:0,history:[],votes:[],claims:[],assassinHit:false,gameOver:false,winner:null};
+ // private knowledge only goes into each player's own short memory, not DB.
+ const evilIds=players.filter(p=>p.side==='evil'&&p.role!=='奧伯倫').map(p=>p.id);
+ players.forEach(p=>{
+  if(p.side==='evil'&&p.role!=='奧伯倫') evilIds.forEach(id=>{if(id!==p.id)p.memory.suspicion[id]=.9});
+  if(p.role==='梅林') players.forEach(q=>{if(q.side==='evil'&&q.role!=='莫德雷德')p.memory.suspicion[q.id]=.92});
+  if(p.role==='派西維爾') players.forEach(q=>{if(q.role==='梅林'||q.role==='莫甘娜')p.memory.suspicion[q.id]=.62});
+ });
+ return s;
+}
+function teamScoreForLeader(s,leader,team){
+ let score=0;
+ const L=s.players[leader];
+ for(const id of team){
+  const p=s.players[id];
+  if(L.side==='evil') score += p.side==='evil'? 2.8 : .8;
+  else score += (1-(L.memory.suspicion[id]||.5))*3.4 + (p.side==='good' && (L.role==='梅林'||Math.random()<.10)? .5:0);
+  if(id===leader) score+=.18;
+ }
+ // avoid exact repeated failed teams
+ const key=team.slice().sort((a,b)=>a-b).join('-');
+ if(s.history.some(h=>h.teamKey===key&&h.result==='red')) score-= leader===0?.2:1.0;
+ return score+Math.random()*.35;
+}
+function chooseTeam(s){
+ const size=teamSizeByN[s.n][s.mission];
+ const leader=s.leader;
+ const ids=s.players.map(p=>p.id);
+ let best=null,bscore=-999;
+ for(let t=0;t<36;t++){
+  let pool=shuffle(ids.filter(id=>id!==leader));
+  let team=[leader].concat(pool.slice(0,Math.max(0,size-1)));
+  team=team.slice(0,size).sort((a,b)=>a-b);
+  const sc=teamScoreForLeader(s,leader,team);
+  if(sc>bscore){bscore=sc;best=team}
+ }
+ return best;
+}
+function voteByPlayer(s,p,team){
+ const onTeam=team.includes(p.id);
+ const evilOn=team.filter(id=>s.players[id].side==='evil').length;
+ const avgSusp=avg(team.map(id=>p.memory.suspicion[id]||.5));
+ let approve=.55;
+ if(p.side==='evil'){
+  approve = evilOn>0 ? .82 : .30;
+  if(s.reject>=3) approve+=.25;
+ }else{
+  approve = .82 - avgSusp*.75 + (onTeam?.12:0);
+  if(p.role==='梅林' && evilOn>0) approve-=.26;
+  if(s.reject>=3) approve+=.22;
+ }
+ approve=clamp(approve,.08,.95);
+ return Math.random()<approve;
+}
+function applyPublicLearning(s,team,result){
+ const fail=result==='red';
+ s.players.forEach(ai=>{
+  team.forEach(id=>{
+   if(id===ai.id)return;
+   let cur=ai.memory.suspicion[id]||.5;
+   cur += fail ? .22/team.length : -.065;
+   ai.memory.suspicion[id]=clamp(cur,.05,.95);
+  });
+  ai.memory.public.push({m:s.mission+1,team:team.slice(),result});
+  if(ai.memory.public.length>10) ai.memory.public.shift();
+ });
+}
+function runMission(s,team){
+ const evil=team.filter(id=>s.players[id].side==='evil');
+ let fails=0;
+ evil.forEach(id=>{
+  const p=s.players[id];
+  // v8.1 平衡：原本邪惡幾乎每次任務都失敗，紅方會爆高。
+  // 奧伯倫沒有邪惡同伴情報，失敗意圖更混亂，應明顯拖累紅方勝率。
+  let prob=.58;
+  if(s.red===2) prob=.86;
+  if(s.blue===2 && s.mission>=3) prob=.66;
+  if(s.mission===0) prob-=.10;
+  if(p.role==='奧伯倫') prob-=.24;
+  if(evil.length>=2 && p.role!=='奧伯倫') prob+=.08;
+  prob=clamp(prob,.18,.94);
+  if(Math.random()<prob) fails++;
+ });
+ const needFail=(s.n>=7 && s.mission===3)?2:1;
+ const result=fails>=needFail?'red':'blue';
+ applyPublicLearning(s,team,result);
+ const rec={mission:s.mission+1,leader:s.leader,team:team.slice(),teamKey:team.slice().sort((a,b)=>a-b).join('-'),fails,result,votes:s.votes.slice()};
+ s.history.push(rec);
+ if(result==='blue')s.blue++; else s.red++;
+ if(s.blue>=3 || s.red>=3){s.gameOver=true; s.winner=s.red>=3?'red':'blue'}
+ s.mission++;
+ s.reject=0;
+ s.leader=(s.leader+1)%s.n;
+}
+function assassinPhase(s){
+ if(s.winner!=='blue')return;
+ const assassin=s.players.find(p=>p.role==='刺客')||s.players.find(p=>p.side==='evil');
+ if(!assassin)return;
+ const merlin=s.players.find(p=>p.role==='梅林');
+ if(!merlin)return;
+ const candidates=s.players.filter(p=>p.side==='good');
+ let best=candidates[0],score=-99;
+ candidates.forEach(c=>{
+  let sc=0;
+  // very simple tell model: Merlin tends to vote against evil teams and succeeds more often.
+  s.history.forEach(h=>{
+   if(h.team.includes(c.id)) sc += h.result==='blue'?.35:-.12;
+   const evilOn=h.team.some(id=>s.players[id].side==='evil');
+   const v=h.votes.find(x=>x.id===c.id);
+   if(evilOn && v && !v.ok) sc+=.35;
+  });
+  if(c.role==='派西維爾') sc+=.25;
+  sc+=Math.random()*.65;
+  if(sc>score){score=sc;best=c}
+ });
+ s.assassinTarget=best.id;
+ if(best.id===merlin.id){s.assassinHit=true;s.winner='red'}
+}
+function simulateGame(cfg){
+ const s=initState(cfg);
+ let guard=0;
+ while(!s.gameOver && guard++<90){
+  const team=chooseTeam(s);
+  s.votes=s.players.map(p=>({id:p.id,ok:voteByPlayer(s,p,team)}));
+  const yes=s.votes.filter(v=>v.ok).length;
+  if(yes> s.n/2){runMission(s,team)}
+  else{
+   s.reject++; s.history.push({mission:s.mission+1,leader:s.leader,team:team.slice(),teamKey:team.join('-'),result:'reject',votes:s.votes.slice()});
+   if(s.reject>=5){s.gameOver=true;s.winner='red';break}
+   s.leader=(s.leader+1)%s.n;
+  }
+ }
+ if(!s.gameOver){s.winner=s.red>=s.blue?'red':'blue';s.gameOver=true}
+ assassinPhase(s);
+ const result={winner:s.winner,n:s.n,diff:s.diff,opt:Object.assign({},s.opt),turns:s.history.length,missions:s.history.filter(h=>h.result==='blue'||h.result==='red').length,blue:s.blue,red:s.red,assassinHit:!!s.assassinHit,roles:s.players.map(p=>({role:p.role,side:p.side})),history:s.history.slice(0,20)};
+ // Release per-player short memory immediately. Nothing from p.memory is stored into long DB.
+ clearShortMem(s.players);
+ return result;
+}
+function updateRoleStats(db,res){
+ res.roles.forEach(r=>{
+  db.role[r.role]=db.role[r.role]||{games:0,wins:0,side:r.side};
+  db.role[r.role].games++;
+  if((r.side==='good'&&res.winner==='blue')||(r.side==='evil'&&res.winner==='red'))db.role[r.role].wins++;
+ });
+}
+function updateMissionStats(db,res){
+ res.history.forEach(h=>{
+  if(h.result!=='blue'&&h.result!=='red'&&h.result!=='reject')return;
+  const k='M'+h.mission;
+  db.mission[k]=db.mission[k]||{blue:0,red:0,reject:0,total:0};
+  db.mission[k].total++;
+  if(h.result==='blue')db.mission[k].blue++;
+  else if(h.result==='red')db.mission[k].red++;
+  else db.mission[k].reject++;
+  if(h.votes){db.vote.total++; const yes=h.votes.filter(v=>v.ok).length; if(yes>res.n/2)db.vote.approved++; else db.vote.rejected++;}
+ });
+}
+function updateOptionStats(db,res){
+ const tags=[];
+ Object.keys(res.opt||{}).forEach(k=>{if(res.opt[k])tags.push(k)});
+ if(!tags.length)tags.push('base');
+ tags.forEach(k=>{
+  db.combo[k]=db.combo[k]||{games:0,blue:0,red:0,assassin:0};
+  db.combo[k].games++;
+  if(res.winner==='blue')db.combo[k].blue++; else db.combo[k].red++;
+  if(res.assassinHit)db.combo[k].assassin++;
+ });
+}
+function eliteScore(res){return (res.winner==='blue'?20:22)+(res.assassinHit?22:0)+(res.turns<=7?12:0)+(res.history.filter(h=>h.result==='reject').length*2)+Math.floor(Math.random()*5)}
+function applyResult(db,res){
+ db.games++;
+ if(res.winner==='blue')db.blueWins++; else db.redWins++;
+ if(res.assassinHit)db.assassinHits++;
+ updateRoleStats(db,res); updateMissionStats(db,res); updateOptionStats(db,res);
+ const lite={t:Date.now(),winner:res.winner,n:res.n,diff:res.diff,turns:res.turns,blue:res.blue,red:res.red,assassinHit:res.assassinHit,score:eliteScore(res),history:res.history.slice(0,8)};
+ db.recent.push(lite); if(db.recent.length>80)db.recent.splice(0,db.recent.length-80);
+ if(lite.score>=45){db.elite.push(lite); db.elite.sort((a,b)=>b.score-a.score); if(db.elite.length>1000)db.elite.length=1000;}
+}
+function runBatch(count,cfg){
+ const db=loadDB();
+ const startGames=db.games;
+ let blue=0,red=0,assassin=0;
+ for(let i=0;i<count;i++){
+  const res=simulateGame(cfg);
+  if(res.winner==='blue')blue++; else red++;
+  if(res.assassinHit)assassin++;
+  applyResult(db,res);
+ }
+ db.batches++;
+ db.meta.lastBatch={t:Date.now(),count,blue,red,assassin,cfg};
+ saveDB(db);
+ return {db,delta:db.games-startGames,blue,red,assassin};
+}
+function formatStats(db){
+ const total=db.blueWins+db.redWins;
+ const roles=Object.entries(db.role||{}).sort((a,b)=>b[1].games-a[1].games).map(([name,r])=>`${name} ${pct(r.wins,r.games)}%(${r.games})`).slice(0,8).join('｜')||'尚無';
+ const m=Object.entries(db.mission||{}).sort().map(([k,v])=>`${k} 藍${pct(v.blue,v.total)} 紅${pct(v.red,v.total)} 拒${pct(v.reject,v.total)}`).join('<br>')||'尚無';
+ const combos=Object.entries(db.combo||{}).sort((a,b)=>b[1].games-a[1].games).map(([k,v])=>`${k} 藍${pct(v.blue,v.games)}% 紅${pct(v.red,v.games)}%(${v.games})`).slice(0,6).join('｜')||'尚無';
+ const save=(db.meta&&db.meta.saveStatus)?`<br><span class="small">儲存：${db.meta.saveStatus}</span>`:'';
+ return `<b>Avalon v8.2 Headless DB</b><br>總局數：${db.games||0}｜藍 ${db.blueWins||0} 勝 ${pct(db.blueWins||0,total)}%｜紅 ${db.redWins||0} 勝 ${pct(db.redWins||0,total)}%<br>刺客成功：${db.assassinHits||0}｜批次：${db.batches||0}｜精華：${(db.elite||[]).length}/1000${save}<br><span class="small">角色勝率：${roles}</span><br><span class="small">模組勝率：${combos}</span><br><span class="small">任務統計：<br>${m}</span>`;
+}
+function drawPanel(){
+ let panel=$id('v8Panel');
+ if(!panel){
+  panel=document.createElement('div');
+  panel.id='v8Panel';
+  panel.innerHTML=`<b>v8.2 Headless 訓練</b><br>
+  <span class="small">純模擬，不碰 DOM／動畫／Log；32局一批，批次寫入。</span>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">
+   <button class="back" id="v8Train32">訓練32局</button>
+   <button class="back" id="v8TrainMax">跑到上限</button>
+   <button class="back" id="v8Stop">停止</button>
+   <button class="back" id="v8Stats">統計</button>
+   <button class="back" id="v8Export">匯出DB</button>
+   <label class="small">上限 <input id="v8Max" type="number" min="32" step="32" value="1000" style="width:82px;background:#1a0d06;color:#fff;border:1px solid #a77b3a;border-radius:8px;padding:4px"></label>
+  </div>
+  <div id="v8Status" class="small" style="margin-top:6px;line-height:1.45">待機</div>`;
+  panel.style.cssText='position:absolute;right:14px;top:58px;z-index:9999;width:410px;max-width:42vw;border:1px solid #a77b3a;border-radius:14px;background:#100806ee;color:#fff1d1;padding:10px;box-shadow:0 0 18px #000b;font-size:13px;line-height:1.45';
+  document.body.appendChild(panel);
+  $id('v8Train32').onclick=()=>{if(!training){const cfg=getMenuConfig();const out=runBatch(V8_BATCH,cfg);setStatus(`完成32局：藍${out.blue}｜紅${out.red}｜刺客${out.assassin}<br>${formatStats(out.db)}`)}};
+  $id('v8TrainMax').onclick=startTraining;
+  $id('v8Stop').onclick=()=>{stopFlag=true;setStatus('停止要求已送出，會在本批結束後停止。')};
+  $id('v8Stats').onclick=()=>setStatus(formatStats(loadDB()));
+  $id('v8Export').onclick=exportDB;
+ }
+ // hide obsolete self-play / v69 duplicate controls but keep normal game controls
+ const oldIds=['selfPlay32','selfPlay100','selfPlay1000','selfPlayStats','v69Train32','v69Max','v69Apply','v69TrainMax','v69Stop','v69Stats'];
+ oldIds.forEach(id=>{const el=$id(id); if(el){const wrap=el.closest('.pill')||el; wrap.style.display='none';}});
+}
+function setStatus(html){const el=$id('v8Status'); if(el)el.innerHTML=html;}
+function startTraining(){
+ if(training)return;
+ const max=Math.max(32,Number($id('v8Max')?.value)||1000);
+ const cfg=getMenuConfig();
+ training=true;stopFlag=false;
+ session={target:max,done:0,blue:0,red:0,assassin:0,start:Date.now(),cfg};
+ document.body.classList.add('v8Training');
+ function loop(){
+  if(stopFlag || session.done>=session.target){
+   training=false; document.body.classList.remove('v8Training');
+   const db=loadDB(); db.meta.lastSession=Object.assign({},session,{end:Date.now()}); saveDB(db);
+   setStatus(`訓練停止/完成：${session.done}/${session.target}局｜藍${session.blue}｜紅${session.red}｜刺客${session.assassin}<br>${formatStats(db)}`);
+   return;
+  }
+  const n=Math.min(V8_BATCH,session.target-session.done);
+  const out=runBatch(n,cfg);
+  session.done+=n; session.blue+=out.blue; session.red+=out.red; session.assassin+=out.assassin;
+  setStatus(`訓練中：${session.done}/${session.target}｜本批${n}局｜藍${session.blue}｜紅${session.red}｜刺客${session.assassin}<br>UI休息 ${WAIT_MS}ms 後跑下一批。`);
+  setTimeout(loop,WAIT_MS);
+ }
+ loop();
+}
+function exportDB(){
+ const data=JSON.stringify(loadDB(),null,2);
+ const blob=new Blob([data],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='Avalon_AI_v8_DB.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+function installCSS(){
+ if($id('v8Style'))return;
+ const st=document.createElement('style');st.id='v8Style';st.textContent=`
+ body.v8Training *{animation:none!important;transition:none!important;filter:none!important;text-shadow:none!important;}
+ body.v8Training .speech, body.v8Training .overlay, body.v8Training .thumbMark, body.v8Training .voteRevealOverlay, body.v8Training .assassinOverlay, body.v8Training .ladyResultOverlay, body.v8Training .swordOverlay{display:none!important;}
+ body.v8Training .player::before, body.v8Training .player::after, body.v8Training .cardBack, body.v8Training .roleCard{box-shadow:none!important;filter:none!important;}
+ #v8Panel button{cursor:pointer}
+ @media(max-width:980px){#v8Panel{left:8px!important;right:8px!important;top:8px!important;width:auto!important;max-width:none!important}}
+ `;document.head.appendChild(st);
+}
+function install(){
+ if(installed)return; installed=true;
+ installCSS(); drawPanel(); setStatus(formatStats(loadDB()));
+ // Replace old self-play hook with pure headless trainer. No before/after merge, no repeated loadDB.
+ window.AvalonV8={simulateGame,runBatch,loadDB,saveDB,formatStats,clearShortMem,startTraining};
+ window.trainAvalonSelfPlay=function(count=32){const cfg=getMenuConfig();const out=runBatch(Math.max(1,Number(count)||32),cfg);setStatus(`完成${out.delta}局：藍${out.blue}｜紅${out.red}｜刺客${out.assassin}<br>${formatStats(out.db)}`);return out.db};
+ window.showAvalonSelfPlayStats=function(){const db=loadDB();setStatus(formatStats(db));return db};
+ window.showAvalonV80Stats=window.showAvalonSelfPlayStats;
+ try{console.log('Avalon v8.1 headless engine loaded') }catch(e){}
+}
+setTimeout(install,700);
+})();
+</script>
+
+
+
+<!-- v8.2 Clean Top Layout：移除右上角舊訓練列，保留 v8 Headless 面板 -->
+<style id="v82CleanTopStyle">
+  /* 舊 v6/v7 訓練列不再顯示，避免右上角重複 UI */
+  #v69Panel,
+  #selfPlayPanel,
+  #selfPlay32,#selfPlay100,#selfPlay1000,#selfPlayStats,
+  #v69Train32,#v69Max,#v69Apply,#v69TrainMax,#v69Stop,#v69Stats,#v69Host,#v69AutoNext{
+    display:none!important;
+  }
+  /* 頂部只保留基本按鈕，移到左側，避免佔滿右上角 */
+  .top{
+    left:12px!important;
+    right:auto!important;
+    width:auto!important;
+    max-width:calc(100vw - 560px)!important;
+    min-height:0!important;
+    padding:5px 8px!important;
+  }
+  .top .controls{gap:6px!important;}
+  .top .pill{padding:6px 9px!important;}
+  /* v8 面板固定右上角，不再被舊控制列擠到下面 */
+  #v8Panel{
+    top:14px!important;
+    right:14px!important;
+    width:500px!important;
+    max-width:36vw!important;
+  }
+  @media(max-width:1100px){
+    .top{max-width:54vw!important;}
+    #v8Panel{width:430px!important;max-width:44vw!important;}
+  }
+</style>
+<script id="v82CleanTopPatch">
+(function(){
+  'use strict';
+  function cleanLegacyTop(){
+    try{
+      const ids=['v69Panel','selfPlayPanel','selfPlay32','selfPlay100','selfPlay1000','selfPlayStats','v69Train32','v69Max','v69Apply','v69TrainMax','v69Stop','v69Stats','v69Host','v69AutoNext'];
+      ids.forEach(id=>{const el=document.getElementById(id); if(el){const wrap=el.closest && el.closest('.pill'); (wrap||el).style.display='none';}});
+      document.querySelectorAll('.controls .pill').forEach(p=>{
+        const t=(p.textContent||'').trim();
+        if(t.includes('Self-play')||t.includes('AI訓練')||t.includes('玩家託管')||t.includes('高速託管')||t.includes('自動下一局')||t.includes('低耗能')){
+          p.style.display='none';
+        }
+      });
+      const p=document.getElementById('v8Panel');
+      if(p){
+        p.style.top='14px'; p.style.right='14px'; p.style.width='500px'; p.style.maxWidth='36vw';
+        const b=p.querySelector('b'); if(b && b.textContent.includes('v8.1')) b.textContent=b.textContent.replace('v8.1','v8.2');
+      }
+    }catch(e){}
+  }
+  window.AVALON_V82_CLEAN_TOP=cleanLegacyTop;
+  setTimeout(cleanLegacyTop,200);
+  setTimeout(cleanLegacyTop,900);
+  setInterval(cleanLegacyTop,1500);
+})();
+</script>
+
+
+
+<!-- v8.3：私人身份提示移到右下角；左上蘭斯洛特忠誠卡補規則說明 -->
+<style id="v83IdentityBottomStyle">
+  /* 私人身份提示改放右下角，不再壓住左下公告/聊天區 */
+  #privateLegend.privateViewLegend{
+    position:fixed!important;
+    left:auto!important;
+    top:auto!important;
+    right:14px!important;
+    bottom:14px!important;
+    width:390px!important;
+    max-width:30vw!important;
+    max-height:46vh!important;
+    overflow:auto!important;
+    z-index:24!important;
+    background:#100806ee!important;
+  }
+  /* v8 面板在右上，私人提示在右下，兩者分層不互壓 */
+  #v8Panel{z-index:23!important;}
+  /* 左上蘭斯洛特忠誠卡說明文字 */
+  .lancelotPanelDesc{
+    margin-top:7px;
+    padding-top:7px;
+    border-top:1px solid #6c4c25;
+    color:#e8d39c;
+    font-size:11px;
+    line-height:1.45;
+    text-align:left;
+  }
+  .lancelotPanelDesc b{color:var(--gold)}
+  .lancelotCardMini.current{box-shadow:0 0 10px #ffe39b!important;border-color:#ffe39b!important;}
+  @media(max-width:1200px){
+    #privateLegend.privateViewLegend{width:340px!important;max-width:34vw!important;}
+  }
+  @media(max-width:980px){
+    #privateLegend.privateViewLegend{display:none!important;}
+  }
+</style>
+<script id="v83IdentityLancelotPatch">
+(function(){
+  'use strict';
+  function patchV83(){
+    try{
+      const p=document.getElementById('v8Panel');
+      if(p){
+        const b=p.querySelector('b');
+        if(b) b.textContent=(b.textContent||'').replace(/v8\.1|v8\.2/g,'v8.3');
+      }
+    }catch(e){}
+  }
+  const oldRenderLancelotPanel=window.renderLancelotPanel;
+  window.renderLancelotPanel=function(){
+    try{
+      const el=document.getElementById('lancelotPanel');
+      if(!el) return;
+      if(!window.S || !S.opt || !S.opt.lanc || !S.lancelotPlan){el.classList.add('hidden');return;}
+      const cur=S.mission||1;
+      const cards=S.lancelotPlan.map((swap,i)=>{
+        const no=i+1;
+        const cls=['lancelotCardMini',swap?'swap':'blank',no===cur&&!S.gameOver?'current':'',no<cur?'past':'',S.lastLancelotFlipMission===no?'flash':''].filter(Boolean).join(' ');
+        return `<div class="${cls}" title="任務${no}：${swap?'忠誠翻轉':'忠誠不變'}"><span class="turnNo">${no}</span><span class="swapIcon">↻</span></div>`;
+      }).join('');
+      el.innerHTML=`<div class="lancelotPanelTitle">蘭斯洛特<br>忠誠卡</div><div class="lancelotDeck">${cards}</div><div class="lancelotPanelDesc"><b>蘭斯洛特：</b>正義蘭斯洛特與邪惡蘭斯洛特會依忠誠卡秘密翻轉陣營。<br><b>雙箭頭</b>＝本任務前翻轉；<b>空白</b>＝不變。紅蘭斯洛特只能出任務失敗。</div>`;
+      el.classList.remove('hidden');
+    }catch(e){ if(typeof oldRenderLancelotPanel==='function') oldRenderLancelotPanel(); }
+  };
+  window.AVALON_V83_LAYOUT=patchV83;
+  setTimeout(patchV83,200);
+  setTimeout(()=>{try{window.renderLancelotPanel&&window.renderLancelotPanel();}catch(e){}},500);
+})();
+</script>
+
+
+
+<!-- v8.4：修復蘭斯洛特忠誠卡被 window.S 誤判隱藏；Headless 訓練框可縮小化 -->
+<style id="v84LancelotHeadlessStyle">
+  #lancelotPanel.lancelotPanel{
+    display:block;
+    position:fixed!important;
+    left:14px!important;
+    top:58px!important;
+    z-index:30!important;
+    width:148px!important;
+    max-height:58vh!important;
+    overflow:auto!important;
+  }
+  #lancelotPanel.hidden{display:none!important;}
+  #lancelotPanel .lancelotDeck{display:flex!important;flex-direction:column!important;gap:6px!important;align-items:center!important;}
+  #lancelotPanel .lancelotCardMini{display:flex!important;flex-shrink:0!important;}
+  #lancelotPanel .lancelotPanelDesc{font-size:10.5px!important;line-height:1.38!important;}
+  #v8Panel.v84Minimized{
+    width:auto!important;
+    min-width:190px!important;
+    max-width:240px!important;
+    padding:8px 10px!important;
+  }
+  #v8Panel.v84Minimized .v8PanelBody{display:none!important;}
+  #v8Panel .v84HeadlessHeader{
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+  }
+  #v8Panel .v84MiniBtn{
+    border:1px solid #9d7539;background:#251207;color:#ffe8bd;border-radius:10px;
+    padding:3px 8px;cursor:pointer;font-size:12px;font-weight:900;
+  }
+  #v8Panel .v84MiniBtn:hover{border-color:#ffe39b;box-shadow:0 0 8px #f6d07766;}
+</style>
+<script id="v84LancelotHeadlessPatch">
+(function(){
+  'use strict';
+  function hasS(){ try{return typeof S!=='undefined' && S;}catch(e){return null;} }
+
+  // 修復 v8.3 的 window.S 誤判：S 是全域 lexical，不一定掛在 window 上。
+  window.renderLancelotPanel=function(){
+    try{
+      const state=hasS();
+      const el=document.getElementById('lancelotPanel');
+      if(!el) return;
+      if(!state || !state.opt || !state.opt.lanc || !state.lancelotPlan){el.classList.add('hidden');return;}
+      const cur=state.mission||1;
+      const cards=state.lancelotPlan.map((swap,i)=>{
+        const no=i+1;
+        const cls=['lancelotCardMini',swap?'swap':'blank',no===cur&&!state.gameOver?'current':'',no<cur?'past':'',state.lastLancelotFlipMission===no?'flash':''].filter(Boolean).join(' ');
+        return `<div class="${cls}" title="任務${no}：${swap?'忠誠翻轉':'忠誠不變'}"><span class="turnNo">${no}</span><span class="swapIcon">↻</span></div>`;
+      }).join('');
+      el.innerHTML=`<div class="lancelotPanelTitle">蘭斯洛特<br>忠誠卡</div><div class="lancelotDeck">${cards}</div><div class="lancelotPanelDesc"><b>蘭斯洛特：</b>正義/邪惡蘭斯洛特會依忠誠卡秘密翻轉陣營。<br><b>雙箭頭</b>＝本任務前翻轉；<b>空白</b>＝不變。紅蘭斯洛特只能出任務失敗。</div>`;
+      el.classList.remove('hidden');
+    }catch(e){try{console.warn('renderLancelotPanel v8.4 failed',e)}catch(_){} }
+  };
+
+  function enhanceV8Panel(){
+    const p=document.getElementById('v8Panel');
+    if(!p || p.dataset.v84MiniReady==='1') return;
+    p.dataset.v84MiniReady='1';
+    const current=p.innerHTML;
+    p.innerHTML=`<div class="v84HeadlessHeader"><b>v8.4 Headless 訓練</b><button id="v84MiniBtn" class="v84MiniBtn" type="button">縮小</button></div><div class="v8PanelBody">${current.replace(/<b>v8\.\d+ Headless 訓練<\/b><br?>?/,'')}</div>`;
+    const btn=document.getElementById('v84MiniBtn');
+    const saved=localStorage.getItem('avalon_v84_headless_minimized')==='1';
+    if(saved){p.classList.add('v84Minimized');btn.textContent='展開';}
+    btn.onclick=function(ev){
+      ev.stopPropagation();
+      const mini=!p.classList.contains('v84Minimized');
+      p.classList.toggle('v84Minimized',mini);
+      btn.textContent=mini?'展開':'縮小';
+      try{localStorage.setItem('avalon_v84_headless_minimized',mini?'1':'0')}catch(e){}
+    };
+  }
+
+  function patchLabels(){
+    const p=document.getElementById('v8Panel');
+    if(p){const b=p.querySelector('b'); if(b) b.textContent=(b.textContent||'').replace(/v8\.1|v8\.2|v8\.3/g,'v8.4');}
+  }
+  function tick(){try{window.renderLancelotPanel&&window.renderLancelotPanel();}catch(e){} try{enhanceV8Panel();patchLabels();}catch(e){}}
+  window.AVALON_V84_LAYOUT=tick;
+  setTimeout(tick,100);
+  setTimeout(tick,600);
+  setInterval(tick,2000);
+})();
+</script>
+
+
+
+<!-- v8.5：修復玩家第二局無法開始；避免 endGame 內 inline start() 被 id="start" 按鈕遮蔽 -->
+<script id="v85RestartFix">
+(function(){
+  'use strict';
+  function $(id){return document.getElementById(id)}
+  const baseStart = (typeof window.start === 'function') ? window.start : null;
+  function clearEndOverlays(){
+    try{
+      document.querySelectorAll('.assassinOverlay,.ladyResultOverlay,.verifyOverlay,.swordOverlay,.contextOverlay,.thumbMark,.speech').forEach(el=>el.remove());
+      document.body.classList.remove('avalonFastMode','v69Fast','trainingFast','lowFx','noFx');
+      const brain=$('brain'); if(brain) brain.style.display='none';
+    }catch(e){}
+  }
+  window.avalonStartFresh=function(){
+    try{
+      clearEndOverlays();
+      if(typeof S!=='undefined' && S){
+        S.gameOver=false;
+        S.phase='';
+        S.pendingVotes=[];
+        S.missionCards=[];
+        S.humanMissionChoice=null;
+      }
+      const game=$('game'), menu=$('menu');
+      if(menu) menu.classList.add('hidden');
+      if(game) game.classList.remove('hidden');
+      if(baseStart) baseStart.call(window);
+      else if(typeof start==='function') start();
+      setTimeout(()=>{
+        try{
+          clearEndOverlays();
+          if(window.renderLancelotPanel) window.renderLancelotPanel();
+          if(window.AVALON_V82_CLEAN_TOP) window.AVALON_V82_CLEAN_TOP();
+          if(window.AVALON_V84_LAYOUT) window.AVALON_V84_LAYOUT();
+        }catch(e){}
+      },80);
+    }catch(e){
+      console.error('v8.5 restart failed',e);
+      alert('重新開始失敗：'+(e&&e.message?e.message:e));
+    }
+  };
+  window.avalonBackMenu=function(){
+    try{
+      clearEndOverlays();
+      const game=$('game'), menu=$('menu');
+      if(game) game.classList.add('hidden');
+      if(menu) menu.classList.remove('hidden');
+      if(typeof S!=='undefined' && S){S.gameOver=true; S.phase='';}
+    }catch(e){}
+  };
+  // 讓所有「重新開始」都走安全入口；不要再呼叫可能被元素 id 遮蔽的 start()
+  document.addEventListener('click',function(ev){
+    const t=ev.target;
+    if(!t) return;
+    if(t.matches && (t.matches('[data-avalon-restart]') || ((t.textContent||'').trim()==='重新開始' && t.closest('.endButtons')))){
+      ev.preventDefault(); ev.stopPropagation(); window.avalonStartFresh();
+    }else if(t.matches && (t.matches('[data-avalon-menu]') || ((t.textContent||'').trim()==='回主選單' && t.closest('.endButtons')))){
+      ev.preventDefault(); ev.stopPropagation(); window.avalonBackMenu();
+    }
+  },true);
+  // 如果其他舊碼仍呼叫 window.start，也導向安全重開；主選單按鈕保留可用。
+  if(baseStart){
+    window.start=function(){
+      clearEndOverlays();
+      return baseStart.apply(window,arguments);
+    };
+  }
+  // 修正已經顯示在畫面上的結算按鈕
+  setInterval(()=>{
+    try{
+      document.querySelectorAll('.endButtons button').forEach(btn=>{
+        const txt=(btn.textContent||'').trim();
+        if(txt==='重新開始'){btn.removeAttribute('onclick');btn.dataset.avalonRestart='1';}
+        if(txt==='回主選單'){btn.removeAttribute('onclick');btn.dataset.avalonMenu='1';}
+      });
+    }catch(e){}
+  },500);
+})();
+</script>
+
+
+
+<!-- v8.6：重新開始 Null Guard；缺少被 v8 版面移除的元素時不再報 classList null -->
+<script id="v86RestartNullGuard">
+(function(){
+  'use strict';
+  const $=id=>document.getElementById(id);
+  window.safeClassToggle=function(id,cls,on){const el=$(id); if(el&&el.classList) el.classList.toggle(cls,!!on);};
+  const oldRestart=window.avalonStartFresh;
+  window.avalonStartFresh=function(){
+    try{
+      document.querySelectorAll('.assassinOverlay,.ladyResultOverlay,.verifyOverlay,.swordOverlay,.contextOverlay,.thumbMark,.speech').forEach(el=>el.remove());
+      const menu=$('menu'), game=$('game');
+      if(menu&&menu.classList) menu.classList.add('hidden');
+      if(game&&game.classList) game.classList.remove('hidden');
+      if(typeof oldRestart==='function') return oldRestart.apply(this,arguments);
+      if(typeof window.start==='function') return window.start();
+    }catch(e){
+      console.error('v8.6 restart failed',e);
+      alert('重新開始失敗：'+(e&&e.message?e.message:e));
+    }
+  };
+})();
+</script>
+
+
+
+<!-- v8.7：重新開始硬防呆；補齊缺失元素，並在 start() 期間避免 getElementById(null).classList 崩潰 -->
+<script id="v87RestartHardGuard">
+(function(){
+  'use strict';
+  const realGet = Document.prototype.getElementById;
+  function byId(id){ return realGet.call(document,id); }
+  function makeEl(id, tag){
+    let el = byId(id);
+    if(el) return el;
+    el = document.createElement(tag || 'div');
+    el.id = id;
+    el.className = 'hidden';
+    el.style.display = 'none';
+    document.body.appendChild(el);
+    return el;
+  }
+  function ensureRestartElements(){
+    // start()/render() 會碰到的核心 UI。缺哪個就補一個隱藏容器，避免 null.classList / null.innerHTML。
+    ['menu','game','overlay','modeText','speedText','logBody','log','brain','missionTrack','rejectTrack','phase','status','actions','table','privateLegend','side','lancelotPanel'].forEach(id=>makeEl(id,'div'));
+    const inputs = {
+      aiSpeed:['input','1'], menuSpeed:['input','1'], playerCount:['select','7'], difficulty:['select','normal'],
+      optPerc:['input','on'], optMordred:['input','on'], optOberon:['input','on'], optLady:['input','on'], optSword:['input','on'], optLanc:['input','on']
+    };
+    Object.entries(inputs).forEach(([id,cfg])=>{
+      let el=byId(id);
+      const created=!el;
+      if(!el){ el=document.createElement(cfg[0]); el.id=id; el.style.display='none'; document.body.appendChild(el); }
+      if(cfg[0]==='input'){
+        if(id.startsWith('opt')){
+          el.type='checkbox';
+          // v8.9：只在元素缺失時才給預設值；已有的模組勾選狀態絕不能在重新開始時被改成全開。
+          if(created) el.checked=false;
+        } else {
+          el.type='range';
+          if(created) el.value=cfg[1];
+        }
+      }else if(cfg[0]==='select'){
+        if(!el.options || el.options.length===0){ const o=document.createElement('option'); o.value=cfg[1]; o.textContent=cfg[1]; el.appendChild(o); }
+        if(created) el.value=cfg[1];
+      }
+    });
+    ['wPerc','wMordred','wOberon','wLady','wSword','wLanc','summary'].forEach(id=>makeEl(id,'div'));
+  }
+  function installTemporarySafeGet(){
+    Document.prototype.getElementById = function(id){
+      const found = realGet.call(this,id);
+      if(found) return found;
+      // 只在重開流程中補假元素，讓舊函式不再因缺少 v8 移除的節點而崩潰。
+      const el = document.createElement('div');
+      el.id = id || 'missing';
+      el.className = 'hidden';
+      el.style.display = 'none';
+      document.body.appendChild(el);
+      return el;
+    };
+    return ()=>{ Document.prototype.getElementById = realGet; };
+  }
+  function cleanupEndOverlays(){
+    try{document.querySelectorAll('.assassinOverlay,.ladyResultOverlay,.verifyOverlay,.swordOverlay,.contextOverlay,.thumbMark,.speech,.voteRevealOverlay').forEach(el=>el.remove());}catch(e){}
+    try{document.body.classList.remove('avalonFastMode','v69Fast','trainingFast','lowFx','noFx','v8Training');}catch(e){}
+    const brain=byId('brain'); if(brain) brain.style.display='none';
+  }
+  window.avalonStartFresh = function(){
+    let restore=null;
+    try{
+      // v8.9：重新開始前先記住上一局設定，避免防呆補元素把模組改成全擴充。
+      const keepCfg=(typeof S!=='undefined' && S) ? {
+        n:S.n, diff:S.diff, speed:S.speed, opt:Object.assign({},S.opt||{})
+      } : null;
+      cleanupEndOverlays();
+      ensureRestartElements();
+      if(keepCfg){
+        const pc=byId('playerCount'); if(pc && keepCfg.n!=null) pc.value=String(keepCfg.n);
+        const df=byId('difficulty'); if(df && keepCfg.diff) df.value=keepCfg.diff;
+        const ms=byId('menuSpeed'); if(ms && keepCfg.speed!=null) ms.value=String(keepCfg.speed);
+        const map={perc:'optPerc',mordred:'optMordred',oberon:'optOberon',lady:'optLady',sword:'optSword',lanc:'optLanc'};
+        Object.keys(map).forEach(k=>{const el=byId(map[k]); if(el) el.checked=!!keepCfg.opt[k];});
+      }
+      const menu=byId('menu'), game=byId('game');
+      if(menu) menu.classList.add('hidden');
+      if(game) game.classList.remove('hidden');
+      if(typeof S!=='undefined' && S){
+        S.gameOver=false; S.phase=''; S.pendingVotes=[]; S.missionCards=[]; S.humanMissionChoice=null;
+      }
+      restore = installTemporarySafeGet();
+      // 呼叫目前的 start；若它被 id="start" 蓋掉，就找全域函式名稱。
+      const fn = (typeof window.start==='function') ? window.start : (typeof start==='function' ? start : null);
+      if(!fn) throw new Error('找不到 start() 函式');
+      fn.call(window);
+      restore(); restore=null;
+      setTimeout(()=>{try{cleanupEndOverlays(); window.renderLancelotPanel&&window.renderLancelotPanel(); window.AVALON_V82_CLEAN_TOP&&window.AVALON_V82_CLEAN_TOP(); window.AVALON_V84_LAYOUT&&window.AVALON_V84_LAYOUT();}catch(e){}},80);
+    }catch(e){
+      if(restore) try{restore();}catch(_e){}
+      console.error('v8.7 restart failed',e);
+      alert('重新開始失敗：'+(e&&e.message?e.message:e));
+    }
+  };
+})();
+</script>
+
+
+<script id="v89RestartKeepModulesPatch">
+(function(){
+  'use strict';
+  try{ document.title='阿瓦隆 AI v8.9 Restart Keep Modules'; }catch(e){}
+  // 二次保險：如果其他舊修補在重新開始期間更動勾選，重新用上一局 S.opt 寫回控制項。
+  const old=window.avalonStartFresh;
+  if(typeof old==='function'){
+    window.avalonStartFresh=function(){
+      const keep=(typeof S!=='undefined' && S) ? {n:S.n,diff:S.diff,speed:S.speed,opt:Object.assign({},S.opt||{})} : null;
+      const ret=old.apply(this,arguments);
+      setTimeout(()=>{
+        if(!keep) return;
+        const $=id=>document.getElementById(id);
+        const set=(id,val)=>{const el=$(id); if(el) el.checked=!!val;};
+        const pc=$('playerCount'); if(pc) pc.value=String(keep.n);
+        const df=$('difficulty'); if(df) df.value=keep.diff||df.value;
+        const ms=$('menuSpeed'); if(ms) ms.value=String(keep.speed||ms.value);
+        set('optPerc',keep.opt.perc); set('optMordred',keep.opt.mordred); set('optOberon',keep.opt.oberon);
+        set('optLady',keep.opt.lady); set('optSword',keep.opt.sword); set('optLanc',keep.opt.lanc);
+      },0);
+      return ret;
+    };
+  }
+})();
+</script>
+
 </body>
 </html>
+<!-- v8.8 Personality Backstab AI: 個性化獨立倒鉤、隊友暴露懲罰、急迫時破功。 -->
+<!-- v8.9 Restart Keep Modules: 重新開始保留上一局模組，不再把所有擴充強制打開。 -->
